@@ -80,7 +80,9 @@ lists and correct obvious misfiles. Compare against these benchmarks:
 
 Use `compare_deck_to_edhrec` with the matching `theme` (plus `budget`, and
 `bracket` in EDHREC's numbering, step 7) for type counts against similar decks. Treat the all-commander
-averages as noise when the deck runs a narrower theme. The same call's
+averages as noise when the deck runs a narrower theme. If the filtered page's
+`sampleSize` is under about 100 decks, drop the least important filter
+(budget first, then bracket) and say which data you used. The same call's
 `combos.inDeck` lists infinite combos the deck **already** contains. Check them
 against the target bracket: a deck often breaks its own bracket before any
 upgrade. Pick out the **2–4 real problems**: the things that keep the plan
@@ -122,7 +124,9 @@ from coming together. Don't list every deviation.
 
 ### 7. Verify, then check the bracket
 
-Call `scryfall_cards` once with **every** card you plan to add. Drop or
+Before you write the answer, every card you add must have come back from
+`scryfall_cards`. Batch the candidates in one call, plus a small call for any
+you add late. Drop or
 replace anything that is not Commander-legal, falls outside the commander's
 color identity, breaks the budget or doesn't say what you thought. Use the
 returned prices.
@@ -154,6 +158,10 @@ something else, follow that:
 - **EDHREC** still uses the old scheme in its `bracket` filter. Map new 1–3
   to EDHREC 1–3, new 4 to EDHREC 4 (optimized), and new 5 to EDHREC 4 or 5
   (cEDH).
+
+If the deck **already** breaks its target bracket, lead the answer with that,
+and make the first swaps fix it. To break a combo, cut the piece that does
+less for the plan, and name the other piece as the alternative.
 
 Count the Game Changers and fast-mana Game Changers after your swaps
 (`stats.gameChangers`, `stats.fastManaGameChangers`, plus the flags on each
