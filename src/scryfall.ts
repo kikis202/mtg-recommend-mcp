@@ -1,7 +1,7 @@
 // Scryfall client (official public API, https://scryfall.com/docs/api).
 
 import { fetchJson, HttpError } from "./http.js";
-import { Deck, DeckCard, mainType, sortColors } from "./deck.js";
+import { Deck, DeckCard, cardKey, mainType, sortColors } from "./deck.js";
 
 const BASE = "https://api.scryfall.com";
 const COLLECTION_BATCH = 75;
@@ -73,7 +73,10 @@ export function compactCard(c: RawCard): CompactCard {
 
 export interface ScryfallSearchResult {
   total: number;
-  hasMore: boolean;
+  /** More Scryfall pages after this one. */
+  hasMorePages: boolean;
+  /** This page held more cards than `limit` returned. */
+  truncated: boolean;
   cards: CompactCard[];
 }
 
@@ -101,12 +104,13 @@ export async function scryfallSearch(
     );
     return {
       total: res.total_cards,
-      hasMore: res.has_more || res.data.length > (opts.limit ?? 25),
+      hasMorePages: res.has_more,
+      truncated: res.data.length > (opts.limit ?? 25),
       cards: res.data.slice(0, opts.limit ?? 25).map(compactCard),
     };
   } catch (err) {
     // Scryfall answers "no matches" with a 404
-    if (err instanceof HttpError && err.status === 404) return { total: 0, hasMore: false, cards: [] };
+    if (err instanceof HttpError && err.status === 404) return { total: 0, hasMorePages: false, truncated: false, cards: [] };
     throw err;
   }
 }
@@ -137,11 +141,13 @@ export async function scryfallCollection(names: string[]): Promise<{ found: RawC
 export async function cheapestUsd(names: string[]): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   const unique = [...new Set(names.map((n) => n.replace(/"/g, "").trim()).filter(Boolean))];
-  const CHUNK = 20; // keeps the query well under Scryfall's length limit
+  const CHUNK = 40; // ~1000-char queries; few requests at Scryfall's 2/s limit
   for (let i = 0; i < unique.length; i += CHUNK) {
     const chunk = unique.slice(i, i + CHUNK);
-    const res = await scryfallSearch(`(${chunk.map((n) => `!"${n}"`).join(" or ")})`, { order: "name", limit: 175 });
-    for (const c of res.cards) {
+    const res = await scryfallSearch(`(${chunk.map((n) => `!"${n}"`).join(" or ")})`, { order: "name", limit: 175 }).catch(
+      () => undefined, // prices are a nice-to-have: keep the default printing's price
+    );
+    for (const c of res?.cards ?? []) {
       if (c.usd === undefined) continue;
       out.set(c.name.toLowerCase(), c.usd);
       out.set(c.name.split(" // ")[0].toLowerCase(), c.usd);
@@ -166,6 +172,10 @@ export async function scryfallNamed(name: string, fuzzy = true): Promise<RawCard
 // ---- pasted decklists ----
 
 const LINE_RE = /^\s*(?:(\d+)\s*x?\s+)?(.+?)\s*$/i;
+const SECTION_RE = /^(commanders?|companion|deck|main(board)?|sideboard|maybeboard|considering|tokens?)(\s*\(\d+\))?$/i;
+/** Type headers some exports print ("Creatures (30)"): skipped, no section change. */
+const TYPE_HEADER_RE = /^(creatures?|instants?|sorcer(y|ies)|artifacts?|enchantments?|planeswalkers?|lands?|battles?|other|spells?)(\s*\(\d+\))?$/i;
+const EXCLUDED_SECTIONS = /^(sideboard|maybeboard|considering|tokens?)$/;
 
 export interface ParsedLine {
   qty: number;
@@ -174,9 +184,10 @@ export interface ParsedLine {
 }
 
 /**
- * Parse a plain-text decklist (Moxfield/Archidekt/MTGO export style).
- * Handles "1 Sol Ring", "1x Sol Ring", "Sol Ring", set/collector suffixes
- * like "(CMR) 472 *F*", and section headers such as "Commander", "// Sideboard".
+ * Parse a plain-text decklist (Moxfield, Archidekt, MTGO, Arena, TappedOut
+ * exports). Handles "1 Sol Ring", "1x Sol Ring", "Sol Ring", set/collector
+ * suffixes like "(CMR) 472 *F*", Archidekt "[Category{flags}]" and "^tag^"
+ * suffixes, TappedOut "*CMDR*", and section headers ("Commander", "// Sideboard").
  */
 export function parseDecklistText(text: string): ParsedLine[] {
   const out: ParsedLine[] = [];
@@ -185,20 +196,36 @@ export function parseDecklistText(text: string): ParsedLine[] {
     raw = raw.trim();
     if (!raw) continue;
     const header = raw.replace(/^\/\/\s*|^#+\s*/, "").replace(/:$/, "").trim();
-    if (/^(commanders?|companion|deck|main(board)?|sideboard|maybeboard|considering|tokens?)(\s*\(\d+\))?$/i.test(header)) {
+    if (SECTION_RE.test(header)) {
       section = header.replace(/\s*\(\d+\)$/, "").toLowerCase();
       continue;
     }
+    if (TYPE_HEADER_RE.test(header)) continue;
     if (raw.startsWith("//") || raw.startsWith("#")) continue;
     const m = raw.match(LINE_RE);
     if (!m) continue;
-    const name = m[2]
-      .replace(/\s+\*[A-Z]+\*\s*$/i, "") // *F* foil markers
-      .replace(/\s+\([A-Z0-9]{2,6}\)(\s+[\w-]+)?\s*$/i, "") // (SET) 123
-      .replace(/\s+\[[^\]]*\]\s*$/, "") // [Category] tags
+
+    let rest = m[2];
+    let lineSection = section;
+    // Archidekt: "... ^Have,#37d67a^" colour tags, then "[Category{flags}]"
+    rest = rest.replace(/\s*\^[^^]*\^\s*$/, "");
+    const cat = rest.match(/\s*\[([^\]]*)\]\s*$/);
+    if (cat) {
+      rest = rest.slice(0, cat.index);
+      const primary = cat[1].split(",")[0].replace(/\{[^}]*\}/g, "").trim().toLowerCase();
+      if (/^commander/.test(primary)) lineSection = "commander";
+      else if (EXCLUDED_SECTIONS.test(primary) || /\{nodeck\}/i.test(cat[1])) lineSection = primary || "maybeboard";
+    }
+    if (/\s\*CMDR\*\s*$/i.test(rest)) {
+      lineSection = "commander";
+      rest = rest.replace(/\s\*CMDR\*\s*$/i, "");
+    }
+    const name = rest
+      .replace(/(\s+\*[A-Z]+\*)+\s*$/i, "") // *F* / *E* foil markers
+      .replace(/\s+\([A-Z0-9]{2,6}\)(\s+[\w★-]+)?\s*$/i, "") // (SET) 123 / 12★
       .trim();
     if (!name) continue;
-    out.push({ qty: m[1] ? Number(m[1]) : 1, name, section });
+    out.push({ qty: m[1] ? Number(m[1]) : 1, name, section: lineSection });
   }
   return out;
 }
@@ -208,27 +235,26 @@ export async function deckFromText(
   text: string,
   opts: { commanders?: string[]; name?: string } = {},
 ): Promise<{ deck: Deck; notFound: string[] }> {
-  const lines = parseDecklistText(text).filter(
-    (l) => !l.section || !/^(sideboard|maybeboard|considering|tokens?)$/.test(l.section),
-  );
-  const { found, notFound } = await scryfallCollection(lines.map((l) => l.name));
-  const byName = new Map<string, RawCard>();
+  const lines = parseDecklistText(text).filter((l) => !l.section || !EXCLUDED_SECTIONS.test(l.section));
+  const { found } = await scryfallCollection(lines.map((l) => l.name));
+  // Key by cardKey so accent-free spellings ("Lim-Dul") match Scryfall's names.
+  const byKey = new Map<string, RawCard>();
   for (const c of found) {
-    byName.set(c.name.toLowerCase(), c);
-    for (const f of c.card_faces ?? []) byName.set(f.name.toLowerCase(), c);
-    byName.set(c.name.split(" // ")[0].toLowerCase(), c);
+    byKey.set(cardKey(c.name), c);
+    for (const f of c.card_faces ?? []) byKey.set(cardKey(f.name), c);
   }
-  const commanderSet = new Set((opts.commanders ?? []).map((n) => n.toLowerCase()));
+  const prices = await cheapestUsd(found.map((c) => c.name));
+  const commanderKeys = new Set((opts.commanders ?? []).map(cardKey));
   const cards: DeckCard[] = [];
+  const notFound: string[] = [];
   for (const l of lines) {
-    const c = byName.get(l.name.toLowerCase()) ?? byName.get(l.name.split(" // ")[0].toLowerCase());
-    if (!c) continue;
+    const c = byKey.get(cardKey(l.name));
+    if (!c) {
+      notFound.push(l.name);
+      continue;
+    }
     const cc = compactCard(c);
-    const isCommander =
-      l.section === "commander" ||
-      l.section === "commanders" ||
-      commanderSet.has(c.name.toLowerCase()) ||
-      commanderSet.has(c.name.split(" // ")[0].toLowerCase());
+    const isCommander = l.section === "commander" || l.section === "commanders" || commanderKeys.has(cardKey(c.name));
     cards.push({
       name: c.name,
       qty: l.qty,
@@ -238,7 +264,7 @@ export async function deckFromText(
       typeLine: cc.type,
       ci: sortColors(c.color_identity),
       text: cc.text,
-      usd: cc.usd,
+      usd: prices.get(c.name.toLowerCase()) ?? cc.usd,
       gameChanger: cc.gameChanger,
       isCommander: isCommander || undefined,
     });
@@ -247,15 +273,19 @@ export async function deckFromText(
   const merged = new Map<string, DeckCard>();
   for (const c of cards) {
     const prev = merged.get(c.name);
-    if (prev) prev.qty += c.qty;
-    else merged.set(c.name, c);
+    if (prev) {
+      prev.qty += c.qty;
+      prev.isCommander ||= c.isCommander;
+    } else merged.set(c.name, c);
   }
   const finalCards = [...merged.values()];
+  const commanders = finalCards.filter((c) => c.isCommander).map((c) => c.name);
   return {
     deck: {
       source: "text",
       name: opts.name ?? "Pasted decklist",
-      commanders: finalCards.filter((c) => c.isCommander).map((c) => c.name),
+      // a commander named in `commanders` but missing from the list still counts
+      commanders: commanders.length ? commanders : (opts.commanders ?? []),
       cards: finalCards,
     },
     notFound,

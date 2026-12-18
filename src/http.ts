@@ -1,18 +1,23 @@
 // Shared HTTP layer: polite per-host throttling, an in-memory TTL cache,
-// and a small retry for 429/5xx. Every upstream (Archidekt, EDHREC,
+// a small retry for 5xx and network errors, and a hard back-off on 429. Every upstream (Archidekt, EDHREC,
 // Scryfall) goes through here so the rate limits hold across tools.
 
 const USER_AGENT = "mtg-recommend-mcp/0.1";
 
 /** Minimum gap between requests to the same host, in ms. */
 const HOST_GAP_MS: Record<string, number> = {
-  "api.scryfall.com": 100, // Scryfall asks for 50-100ms between requests
+  // /cards/search, /cards/named and /cards/collection share a 2 requests/second
+  // limit (https://scryfall.com/docs/api/rate-limits)
+  "api.scryfall.com": 500,
   "archidekt.com": 250,
   "json.edhrec.com": 250,
 };
 const DEFAULT_GAP_MS = 250;
 const DEFAULT_TTL_MS = 30 * 60 * 1000;
-const MAX_CACHE_ENTRIES = 500;
+const MAX_CACHE_ENTRIES = 200;
+const MAX_RETRY_AFTER_MS = 10_000;
+/** After a 429, keep the whole host quiet this long (Scryfall locks clients out for 30s). */
+const RATE_LIMIT_PAUSE_MS = 30_000;
 
 export class HttpError extends Error {
   constructor(
@@ -55,7 +60,9 @@ function cacheGet(key: string): Promise<unknown> | undefined {
 }
 
 function cacheSet(key: string, value: Promise<unknown>, ttl: number): void {
-  cache.set(key, { expires: Date.now() + ttl, value });
+  const now = Date.now();
+  for (const [k, e] of cache) if (e.expires < now) cache.delete(k);
+  cache.set(key, { expires: now + ttl, value });
   while (cache.size > MAX_CACHE_ENTRIES) {
     const oldest = cache.keys().next().value;
     if (oldest === undefined) break;
@@ -116,10 +123,20 @@ async function doFetch<T>(url: string, method: string, body: unknown): Promise<T
       continue;
     }
     if (res.ok) return (await res.json()) as T;
-    if (res.status === 429 || res.status >= 500) {
+    if (res.status === 429) {
+      // Don't retry into a lockout: pause the host for everyone and fail clearly.
+      await res.body?.cancel();
+      const retryAfter = Number(res.headers.get("retry-after"));
+      const pause = Math.max(RATE_LIMIT_PAUSE_MS, Number.isFinite(retryAfter) ? retryAfter * 1000 : 0);
+      nextSlot.set(host, Date.now() + pause);
+      throw new HttpError(429, url, `${host} is rate-limiting requests; try again in ${Math.round(pause / 1000)}s.`);
+    }
+    if (res.status >= 500) {
+      await res.body?.cancel();
       const retryAfter = Number(res.headers.get("retry-after"));
       lastErr = new HttpError(res.status, url);
-      await sleep(Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1));
+      const wait = Number.isFinite(retryAfter) && retryAfter > 0 ? retryAfter * 1000 : 1000 * (attempt + 1);
+      await sleep(Math.min(wait, MAX_RETRY_AFTER_MS));
       continue;
     }
     let detail: string | undefined;

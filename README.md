@@ -18,10 +18,10 @@ work out a deck's game plan and suggest specific upgrades with reasons.
 | `edhrec_commander` | A commander's EDHREC page: themes, similar commanders, combos, average type counts, and card lists with inclusion % and synergy %. Filters for bracket, theme and budget. |
 | `edhrec_average_deck` | EDHREC's average deck for a commander, with the same filters. |
 | `edhrec_combos` | The most played combos, with results and voters' bracket. |
-| `compare_deck_to_edhrec` | Your deck against EDHREC: popular cards you don't run, your low-play cards, and type counts against the averages. |
+| `compare_deck_to_edhrec` | Your deck against EDHREC: popular cards you don't run, your low-play cards, type counts against the averages, and known combos the deck already contains or is one card away from. |
 
 Commander names can be loose ("atraxa"). They are resolved through Scryfall.
-Partner pairs take two names.
+Partner and background pairs take two names, in either order.
 
 ## Setup
 
@@ -62,7 +62,10 @@ npx tsx scripts/call.ts edhrec_commander '{"commanders":["atraxa"],"bracket":3}'
 
 ## Notes on the data sources
 
-- **Scryfall** is a documented public API. Requests are spaced 100 ms apart, as Scryfall asks.
+- **Scryfall** is a documented public API. Its card endpoints allow 2 requests a
+  second, so requests are spaced 500 ms apart. After a 429 the server pauses
+  Scryfall calls for 30 s and returns an error, instead of retrying into the lockout.
+  Prices are for each card's cheapest printing.
 - **Archidekt** and **EDHREC** have no official APIs. The server reads the same
   JSON their websites use (`archidekt.com/api/...`, `json.edhrec.com/pages/...`).
   It throttles requests and caches responses in memory (30 min for Archidekt and

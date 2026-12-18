@@ -1,10 +1,11 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
+import { HttpError } from "./http.js";
 import { z } from "zod";
 import { getArchidektDeck, looksLikeFullDeck, searchArchidektDecks } from "./archidekt.js";
 import { cheapestUsd, compactCard, deckFromText, scryfallCollection, scryfallNamed, scryfallSearch } from "./scryfall.js";
 import { getEdhrecAverageDeck, getEdhrecCombos, getEdhrecCommander } from "./edhrec.js";
 import { combosInDeck, compareDeckToEdhrec, findSimilarDecks } from "./analysis.js";
-import { Deck, presentDeck } from "./deck.js";
+import { Deck, cardKey, presentDeck } from "./deck.js";
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
 
@@ -32,7 +33,9 @@ async function resolveNames(names: string[], kind: "commander" | "card" = "comma
     names.map(async (n) => {
       try {
         return (await scryfallNamed(n)).name;
-      } catch {
+      } catch (err) {
+        // network trouble or rate limiting isn't an ambiguous name: surface it
+        if (err instanceof HttpError) throw err;
         if (kind !== "commander") return n;
         const words = n.match(/[\p{L}\p{N}']+/gu) ?? [];
         if (!words.length) return n;
@@ -71,13 +74,30 @@ const decklistField = z
     "Plain-text decklist (e.g. a Moxfield/MTGO export: one '1 Card Name' per line, optional 'Commander' section header). Use when the deck isn't on Archidekt.",
   );
 
+/** Load a deck from Archidekt or pasted text; `commanders`, when given, overrides the deck's own. */
 async function loadDeck(args: { deck?: string; decklist?: string; commanders?: string[] }): Promise<{ deck: Deck; notFound?: string[] }> {
-  if (args.deck) return { deck: await getArchidektDeck(args.deck) };
-  if (args.decklist) {
-    const commanders = args.commanders ? await resolveNames(args.commanders) : undefined;
-    return deckFromText(args.decklist, { commanders });
+  const commanders = args.commanders?.length ? await resolveNames(args.commanders) : undefined;
+  if (args.deck) {
+    const deck = await getArchidektDeck(args.deck);
+    return { deck: commanders ? withCommanders(deck, commanders) : deck };
   }
+  if (args.decklist) return deckFromText(args.decklist, { commanders });
   throw new Error("Provide either `deck` (Archidekt URL/id) or `decklist` (pasted text).");
+}
+
+function withCommanders(deck: Deck, commanders: string[]): Deck {
+  const keys = new Set(commanders.map(cardKey));
+  return {
+    ...deck,
+    commanders,
+    cards: deck.cards.map((c) => ({ ...c, isCommander: keys.has(cardKey(c.name)) || undefined })),
+  };
+}
+
+function unrecognizedWarning(notFound?: string[]) {
+  return notFound?.length
+    ? { warning: `${notFound.length} decklist line(s) matched no card and were left out: ${notFound.join(", ")}` }
+    : {};
 }
 
 export function createServer(): McpServer {
@@ -118,12 +138,7 @@ export function createServer(): McpServer {
       run(async () => {
         const resolved = commanders ? await resolveNames(commanders) : undefined;
         const { deck, notFound } = await deckFromText(decklist, { commanders: resolved, name });
-        return {
-          ...(notFound.length
-            ? { warning: `${notFound.length} line(s) matched no card and are missing from the deck and its stats: ${notFound.join(", ")}` }
-            : {}),
-          ...presentDeck(deck, { includeText: include_text }),
-        };
+        return { ...unrecognizedWarning(notFound), ...presentDeck(deck, { includeText: include_text }) };
       }),
   );
 
@@ -139,8 +154,8 @@ export function createServer(): McpServer {
         name: z.string().optional().describe("Deck name contains this text."),
         bracket: bracketField,
         order: z.enum(["views", "updated", "created"]).default("views"),
-        page: z.number().int().min(1).default(1).describe("Archidekt returns 60 decks per page."),
-        limit: z.number().int().min(1).max(60).default(20),
+        page: z.number().int().min(1).default(1).describe("Archidekt page (60 decks each)."),
+        limit: z.number().int().min(1).max(60).default(20).describe("Max decks returned from this page; `truncated` says if more were on it."),
         full_decks_only: z.boolean().default(true).describe("Hide decks that aren't ~100 cards (drafts, fragments)."),
       },
       annotations: READ_ONLY,
@@ -151,8 +166,14 @@ export function createServer(): McpServer {
         const commander = a.commander ? (await resolveNames([a.commander]))[0] : undefined;
         const card = a.card ? (await resolveNames([a.card], "card"))[0] : undefined;
         const res = await searchArchidektDecks({ commander, card, name: a.name, bracket: a.bracket, order: a.order, page: a.page });
-        const decks = (a.full_decks_only ? res.decks.filter(looksLikeFullDeck) : res.decks).slice(0, a.limit);
-        return { query: { commander, card, name: a.name, bracket: a.bracket }, total: res.total, hasMore: res.hasMore, decks };
+        const filtered = a.full_decks_only ? res.decks.filter(looksLikeFullDeck) : res.decks;
+        return {
+          query: { commander, card, name: a.name, bracket: a.bracket },
+          ...(res.total < 0 ? { note: "Archidekt didn't report a total for this search." } : { total: res.total }),
+          hasMorePages: res.hasMore,
+          truncated: filtered.length > a.limit,
+          decks: filtered.slice(0, a.limit),
+        };
       }),
   );
 
@@ -165,7 +186,7 @@ export function createServer(): McpServer {
       inputSchema: {
         deck: deckRefField,
         decklist: decklistField,
-        commanders: z.array(z.string()).max(2).optional().describe("Commanders, only needed with a decklist that has no Commander section."),
+        commanders: z.array(z.string()).max(2).optional().describe("Commander(s); overrides the deck's own. Needed for a decklist with no Commander section."),
         bracket: z
           .union([z.number().int().min(1).max(5), z.literal("any"), z.literal("same")])
           .default("same")
@@ -178,17 +199,18 @@ export function createServer(): McpServer {
     },
     async (a) =>
       run(async () => {
-        const { deck } = await loadDeck(a);
+        const { deck, notFound } = await loadDeck(a);
         const bracket = a.bracket === "any" ? undefined : a.bracket === "same" ? (deck.bracket ?? undefined) : a.bracket;
         const res = await findSimilarDecks(deck, { bracket, sample: a.sample, limit: a.limit, minShare: a.min_share });
         if (res.compared < 3 && bracket !== undefined && a.bracket === "same") {
           // a narrow bracket can starve the search; widen once
           return {
+            ...unrecognizedWarning(notFound),
             ...(await findSimilarDecks(deck, { bracket: undefined, sample: a.sample, limit: a.limit, minShare: a.min_share })),
             widenedFromBracket: bracket,
           };
         }
-        return res;
+        return { ...unrecognizedWarning(notFound), ...res };
       }),
   );
 
@@ -204,8 +226,8 @@ export function createServer(): McpServer {
         query: z.string().min(1),
         order: z.enum(["edhrec", "name", "cmc", "usd", "released", "rarity"]).default("edhrec"),
         dir: z.enum(["auto", "asc", "desc"]).default("auto"),
-        page: z.number().int().min(1).default(1),
-        limit: z.number().int().min(1).max(175).default(25),
+        page: z.number().int().min(1).default(1).describe("Scryfall page (175 cards each)."),
+        limit: z.number().int().min(1).max(175).default(25).describe("Max cards returned from this page; raise it rather than paging."),
       },
       annotations: READ_ONLY,
     },
@@ -305,7 +327,7 @@ export function createServer(): McpServer {
     {
       title: "Compare deck to EDHREC",
       description:
-        "Diff a deck against its commander's EDHREC page: popular cards the deck doesn't run (ranked by inclusion, then synergy), the deck's cards that few EDHREC decks play, cards not on EDHREC's lists, type counts against EDHREC's averages, and the commander's popular EDHREC combos the deck already contains or is one card away from (check these against the target bracket). Narrow by bracket, theme and budget so the comparison matches the deck's plan.",
+        "Diff a deck against its commander's EDHREC page: popular cards the deck doesn't run (ranked by inclusion % plus half the synergy %), the deck's cards that few EDHREC decks play, cards not on EDHREC's lists, type counts against EDHREC's averages, and the commander's popular EDHREC combos the deck already contains or is one card away from (check these against the target bracket). Narrow by bracket, theme and budget so the comparison matches the deck's plan.",
       inputSchema: {
         deck: deckRefField,
         decklist: decklistField,
@@ -331,7 +353,7 @@ export function createServer(): McpServer {
           getEdhrecCombos(commanders, 100).catch(() => undefined),
         ]);
         return {
-          ...(notFound?.length ? { warning: `Unrecognized decklist lines left out of the comparison: ${notFound.join(", ")}` } : {}),
+          ...unrecognizedWarning(notFound),
           ...compareDeckToEdhrec(deck, page, { limit: a.limit }),
           ...(combos ? { combos: combosInDeck(deck, combos.combos) } : {}),
         };

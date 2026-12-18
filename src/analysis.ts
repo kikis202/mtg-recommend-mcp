@@ -39,21 +39,14 @@ export async function findSimilarDecks(deck: Deck, opts: SimilarDecksOptions) {
 
   // Mix the most-viewed decks (mature lists) with recently updated ones
   // (current card pool), then drop junk: incomplete lists, theorycrafts, the deck itself.
+  // A partner/background must be in the deck too: Archidekt's cardName filter does that server-side.
+  const partner = partners[0];
   const [byViews, byUpdated] = await Promise.all([
-    searchArchidektDecks({ commander: lead, bracket: opts.bracket, order: "views" }),
-    searchArchidektDecks({ commander: lead, bracket: opts.bracket, order: "updated" }),
+    searchArchidektDecks({ commander: lead, card: partner, bracket: opts.bracket, order: "views" }),
+    searchArchidektDecks({ commander: lead, card: partner, bracket: opts.bracket, order: "updated" }),
   ]);
-  const seen = new Set<number>(deck.id !== undefined ? [deck.id] : []);
-  const pick = (list: DeckSummary[]) =>
-    list.filter((d) => {
-      if (seen.has(d.id) || !looksLikeFullDeck(d) || d.theorycrafted || /^copy of/i.test(d.name)) return false;
-      seen.add(d.id);
-      return true;
-    });
-  const half = Math.ceil(opts.sample / 2);
-  const viewsPicked = pick(byViews.decks).slice(0, half);
-  const updatedPicked = pick(byUpdated.decks).slice(0, opts.sample - viewsPicked.length);
-  const candidates = [...viewsPicked, ...updatedPicked];
+  const usable = (d: DeckSummary) => looksLikeFullDeck(d) && !d.theorycrafted && !/^copy of/i.test(d.name) && d.id !== deck.id;
+  const candidates = pickCandidates(byViews.decks.filter(usable), byUpdated.decks.filter(usable), opts.sample);
 
   const fetched = await mapLimit(candidates, 3, async (s) => {
     try {
@@ -85,10 +78,12 @@ export async function findSimilarDecks(deck: Deck, opts: SimilarDecksOptions) {
   // toward the most similar decks; and this deck's cards nobody else runs.
   const freq = new Map<string, { name: string; decks: number; weight: number; type: string }>();
   for (const x of others) {
+    const counted = new Set<string>(); // a card listed twice still counts once per deck
     for (const c of x.deck.cards) {
       if (c.isCommander || isBasicLand(c.name)) continue;
       const k = cardKey(c.name);
-      if (mine.has(k)) continue;
+      if (mine.has(k) || counted.has(k)) continue;
+      counted.add(k);
       const e = freq.get(k) ?? { name: c.name, decks: 0, weight: 0, type: mainType(c.typeLine) };
       e.decks++;
       e.weight += x.score;
@@ -141,6 +136,24 @@ export async function findSimilarDecks(deck: Deck, opts: SimilarDecksOptions) {
     missingStaples: missing,
     uniqueToYou,
   };
+}
+
+/**
+ * Alternate between the most-viewed decks (mature lists) and recently updated
+ * ones (current card pool), skipping duplicates, until `sample` are chosen.
+ */
+export function pickCandidates(byViews: DeckSummary[], byUpdated: DeckSummary[], sample: number): DeckSummary[] {
+  const out: DeckSummary[] = [];
+  const seen = new Set<number>();
+  for (let i = 0; out.length < sample && (i < byViews.length || i < byUpdated.length); i++) {
+    for (const d of [byViews[i], byUpdated[i]]) {
+      if (d && !seen.has(d.id) && out.length < sample) {
+        seen.add(d.id);
+        out.push(d);
+      }
+    }
+  }
+  return out;
 }
 
 /** Diff a deck against an EDHREC commander page. */

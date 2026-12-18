@@ -72,6 +72,22 @@ live("live MCP tools", () => {
     expect(c.combos.length).toBe(3);
   });
 
+  it("handles a commander + background pair in either order", async () => {
+    const p = await call("edhrec_commander", { commanders: ["Raised by Giants", "Wilson"], per_list: 2 });
+    expect(p.url).toBe("https://edhrec.com/commanders/wilson-refined-grizzly-raised-by-giants");
+    const c = await call("edhrec_combos", { commanders: ["Raised by Giants", "Wilson, Refined Grizzly"], limit: 2 });
+    expect(c.combos.length).toBeGreaterThan(0);
+  });
+
+  it("loads pasted double-faced and accent-free names", async () => {
+    const d = await call("load_decklist_text", {
+      decklist: "Commander\n1 Lim-Dul the Necromancer\nDeck\n1 Clearwater Pathway // Murkwater Pathway\n1 Fire // Ice",
+      include_text: false,
+    });
+    expect(d.warning).toBeUndefined();
+    expect(d.stats.totalCards).toBe(3);
+  });
+
   it("compares a pasted list to edhrec", async () => {
     const r = await call("compare_deck_to_edhrec", {
       decklist: "Commander\n1 Atraxa, Praetors' Voice\nDeck\n1 Sol Ring\n1 Doubling Season\n30 Forest",

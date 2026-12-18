@@ -59,9 +59,16 @@ export function edhrecPath(kind: "commanders" | "average-decks", commanders: str
   return parts.join("/");
 }
 
-async function getPage<T>(path: string): Promise<T> {
+/** Fetch a page, following EDHREC's `{"redirect": "/..."}` stubs (e.g. a partner pair in non-canonical order). */
+async function getPage<T>(path: string): Promise<T & { _path: string }> {
   try {
-    return await fetchJson<T>(`${BASE}/${path}.json`, { ttlMs: TTL });
+    let current = path;
+    for (let hop = 0; hop < 3; hop++) {
+      const page = await fetchJson<T & { redirect?: string }>(`${BASE}/${current}.json`, { ttlMs: TTL });
+      if (typeof page.redirect !== "string") return { ...page, _path: current };
+      current = page.redirect.replace(/^\/+|\.json$/g, "");
+    }
+    throw new Error(`EDHREC redirected too many times starting at ${path}`);
   } catch (err) {
     if (err instanceof HttpError && (err.status === 403 || err.status === 404)) {
       throw new Error(
@@ -176,8 +183,20 @@ export function normalizeCommanderPage(raw: RawCommanderPage, path: string, perL
 export type EdhrecCommander = ReturnType<typeof normalizeCommanderPage>;
 
 export async function getEdhrecCommander(commanders: string[], filter: EdhrecFilter = {}, perList = 30) {
-  const path = edhrecPath("commanders", commanders, filter);
-  return normalizeCommanderPage(await getPage<RawCommanderPage>(path), path, perList);
+  const page = await getPage<RawCommanderPage>(edhrecPath("commanders", commanders, filter));
+  return normalizeCommanderPage(page, page._path, perList);
+}
+
+/**
+ * EDHREC's own slug for a commander or pair. Pairs have one canonical order
+ * (not always alphabetical, e.g. Commander + Background); the commander page
+ * redirects to it, and pages without redirects (combos) need it up front.
+ */
+export async function canonicalCommanderSlug(commanders: string[]): Promise<string> {
+  const slug = commanderSlug(commanders);
+  if (commanders.length < 2) return slug;
+  const page = await getPage<RawCommanderPage>(`commanders/${slug}`);
+  return page._path.split("/")[1] ?? slug;
 }
 
 /** Every card EDHREC lists for the commander, deduped, keeping the list it first appeared in. */
@@ -194,8 +213,8 @@ interface RawAveragePage extends RawCommanderPage {
 }
 
 export async function getEdhrecAverageDeck(commanders: string[], filter: EdhrecFilter = {}) {
-  const path = edhrecPath("average-decks", commanders, filter);
-  const raw = await getPage<RawAveragePage>(path);
+  const raw = await getPage<RawAveragePage>(edhrecPath("average-decks", commanders, filter));
+  const path = raw._path;
   const groups = raw.deck?.cards ?? {};
   const cards = Object.fromEntries(
     Object.entries(groups).map(([type, list]) => [type, list.map(([name, qty]) => (qty > 1 ? `${qty} ${name}` : name))]),
@@ -221,7 +240,7 @@ interface RawComboList extends RawCardList {
 }
 
 export async function getEdhrecCombos(commanders: string[], limit = 20) {
-  const path = `combos/${commanderSlug(commanders)}`;
+  const path = `combos/${await canonicalCommanderSlug(commanders)}`;
   const raw = await getPage<{ header: string; container: { json_dict: { cardlists: RawComboList[] } } }>(path);
   const lists = raw.container.json_dict.cardlists;
   return {
