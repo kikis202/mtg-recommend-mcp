@@ -1,0 +1,32 @@
+{
+  "name": "mtg-recommend-mcp",
+  "version": "0.1.0",
+  "description": "MCP server for Archidekt decklists, Scryfall, and EDHREC data, for Commander deck upgrade suggestions",
+  "main": "dist/index.js",
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "tsx src/index.ts",
+    "test": "vitest run",
+    "test:live": "LIVE=1 vitest run test/live.test.ts",
+    "typecheck": "tsc --noEmit"
+  },
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^26.6.12",
+    "tsx": "^4.23.16",
+    "typescript": "^7.1.2",
+    "vitest": "^5.1.2"
+  },
+  "bin": {
+    "mtg-recommend-mcp": "dist/index.js"
+  },
+  "engines": {
+    "node": ">=20"
+  }
+}
