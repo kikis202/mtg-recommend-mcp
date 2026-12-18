@@ -42,6 +42,7 @@ interface RawOracle extends RawFace {
   oTags?: string[];
   salt?: number | null;
   gameChanger?: boolean;
+  fastManaGameChanger?: boolean;
   tutor?: boolean;
   extraTurns?: boolean;
   massLandDenial?: boolean;
@@ -129,6 +130,7 @@ export function normalizeArchidektDeck(raw: RawDeck): Deck {
       tags: o.oTags?.length ? o.oTags : undefined,
       usd: usd ? Math.round(usd * 100) / 100 : undefined,
       gameChanger: o.gameChanger || undefined,
+      fastMana: o.fastManaGameChanger || undefined,
       tutor: o.tutor || undefined,
       extraTurns: o.extraTurns || undefined,
       massLandDenial: o.massLandDenial || undefined,

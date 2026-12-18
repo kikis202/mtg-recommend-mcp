@@ -4,6 +4,16 @@ import { fetchJson, HttpError } from "./http.js";
 import { Deck, DeckCard, cardKey, mainType, sortColors } from "./deck.js";
 
 const BASE = "https://api.scryfall.com";
+
+/**
+ * Game Changers in the "Permanent Fast Mana" category, per the Commander
+ * Brackets beta update of 2026-12-14. Scryfall has no flag for the category
+ * (Archidekt does), so pasted lists and lookups fall back to this list.
+ */
+export const FAST_MANA_GAME_CHANGERS = new Set([
+  "Ancient Tomb", "Chrome Mox", "Gaea's Cradle", "Gemstone Caverns", "Grim Monolith", "Lion's Eye Diamond",
+  "Mana Vault", "Mishra's Workshop", "Mox Amber", "Mox Diamond", "Mox Opal", "Serra's Sanctum",
+]);
 const COLLECTION_BATCH = 75;
 
 interface RawFace {
@@ -43,6 +53,8 @@ export interface CompactCard {
   eur?: number;
   edhrecRank?: number;
   gameChanger?: boolean;
+  /** Game Changer in the "Permanent Fast Mana" category. */
+  fastMana?: boolean;
   commanderLegal: boolean;
   released?: string;
 }
@@ -66,6 +78,7 @@ export function compactCard(c: RawCard): CompactCard {
     eur: price(c.prices?.eur),
     edhrecRank: c.edhrec_rank,
     gameChanger: c.game_changer || undefined,
+    fastMana: (c.game_changer && FAST_MANA_GAME_CHANGERS.has(c.name)) || undefined,
     commanderLegal: c.legalities?.commander === "legal",
     released: c.released_at,
   };
@@ -283,6 +296,7 @@ export async function deckFromText(
       text: cc.text,
       usd: prices.get(c.name.toLowerCase()) ?? cc.usd,
       gameChanger: cc.gameChanger,
+      fastMana: cc.fastMana,
       isCommander: isCommander || undefined,
     });
   }

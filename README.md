@@ -72,6 +72,10 @@ npx tsx scripts/call.ts edhrec_commander '{"commanders":["atraxa"],"bracket":3}'
   Scryfall, 6 h for EDHREC). These endpoints can change without notice.
 - **Moxfield** is not supported: it has no public API and blocks automated
   requests. Export the deck as text and use `load_decklist_text` instead.
+- **Brackets.** The skill follows the Commander Brackets beta update of
+  December 14, 2026. Archidekt and Scryfall flag Game Changers, including the
+  new "Permanent Fast Mana" category (`fastMana`). EDHREC's bracket filter
+  still uses the old scheme: 1 exhibition, 2 core, 3 upgraded, 4 optimized, 5 cEDH.
 - Card roles are heuristic, built from Scryfall Tagger tags (via Archidekt) and
   oracle-text patterns. They're good for counting a deck's ramp or removal, but
   they are not rules-exact.

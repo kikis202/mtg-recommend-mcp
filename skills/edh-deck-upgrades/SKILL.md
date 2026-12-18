@@ -35,9 +35,9 @@ and `scryfall_cards`.
   something sensible and state it in one line at the top of the answer:
   target = the deck's current bracket, budget = about $10 per card with
   pricier picks flagged. Don't stall on questions.
-- If the deck has no bracket set, estimate one and say so. No Game Changers,
-  tutors or combos means 2. Up to 3 Game Changers, or a few tutors, means 3.
-  More than that, or fast combos, means 4.
+- Archidekt bracket tags may predate the December 2026 bracket update (see
+  step 7). Re-check the deck against the current rules rather than trusting the
+  tag. If there's no tag, estimate a bracket from step 7's table and say so.
 
 ### 2. Read the commander's plan
 
@@ -78,8 +78,8 @@ lists and correct obvious misfiles. Compare against these benchmarks:
 | Board wipes | 2–4 | fewer in creature-heavy decks |
 | Protection for key pieces | 2–5 | more if the commander is the engine |
 
-Use `compare_deck_to_edhrec` with the matching `theme` (plus `bracket` and
-`budget`) for type counts against similar decks. Treat the all-commander
+Use `compare_deck_to_edhrec` with the matching `theme` (plus `budget`, and
+`bracket` in EDHREC's numbering, step 7) for type counts against similar decks. Treat the all-commander
 averages as noise when the deck runs a narrower theme. The same call's
 `combos.inDeck` lists infinite combos the deck **already** contains. Check them
 against the target bracket: a deck often breaks its own bracket before any
@@ -127,20 +127,38 @@ replace anything that is not Commander-legal, falls outside the commander's
 color identity, breaks the budget or doesn't say what you thought. Use the
 returned prices.
 
-Bracket rules (Commander Brackets, 2025; if the player's group plays house
-rules, follow those):
+Bracket rules, from the Commander Brackets beta update of December 14, 2026.
+They're expectations, not hard rules, so if the player's group agrees on
+something else, follow that:
 
-| Bracket | Game Changers | Mass land denial | Chained extra turns | 2-card infinite combos |
-| --- | --- | --- | --- | --- |
-| 1–2 (exhibition, core) | 0 | no | no | no |
-| 3 (upgraded) | up to 3 | no | no | none that win early |
-| 4–5 (optimized, cEDH) | any | yes | yes | yes |
+| Bracket | Game Changers | Fast-mana Game Changers | Extra turns | Two-card combos | Mass land denial |
+| --- | --- | --- | --- | --- | --- |
+| 1 Exhibition | 0 | 0 | at most one extra-turn card | no | no |
+| 2 Battlecruiser | 0 | 0 | at most one extra-turn card | no | no |
+| 3 Clash | up to 3 | 0 | at most one extra-turn card | no | no |
+| 4 High-Power | up to 6 | up to 3 | allowed | allowed | not addressed by the update: check with the player |
+| 5 Unlimited (incl. cEDH) | any | any | allowed | allowed | allowed |
 
-The rules name only two-card combos. Casual bracket 1–2 tables usually dislike
-any infinite, so flag combos of three or more cards too, and let the player decide.
+- "Two-card combo" means two cards the deck runs to loop, lock or win
+  together. There is no turn-six exception any more. Three-card combos aren't
+  mentioned. Flag them to bracket 1–3 players and let them decide.
+- The extra-turn rule is about intent: one Time Warp is fine. Two, or one plus
+  heavy recursion, isn't.
+- Fast-mana Game Changers are the "Permanent Fast Mana" category (Mana Vault,
+  Grim Monolith, Ancient Tomb, Chrome Mox and so on). The tools flag them as
+  `fastMana`, and `stats.fastManaGameChangers` lists the deck's.
+- **Old tags.** Before the update, brackets were 1 exhibition, 2 core,
+  3 upgraded, 4 optimized, 5 cEDH, and bracket 3 allowed late two-card
+  combos. A deck tagged 4 or 5 under that scheme maps to the new 4 or 5. A
+  tagged-3 deck with a two-card combo or fast-mana Game Changers is now a 4.
+- **EDHREC** still uses the old scheme in its `bracket` filter. Map new 1–3
+  to EDHREC 1–3, new 4 to EDHREC 4 (optimized), and new 5 to EDHREC 4 or 5
+  (cEDH).
 
-Count the Game Changers after your swaps (`gameChanger` flags plus
-`stats.gameChangers`). Check any combo you add with `edhrec_combos`.
+Count the Game Changers and fast-mana Game Changers after your swaps
+(`stats.gameChangers`, `stats.fastManaGameChangers`, plus the flags on each
+add). Check any combo you add with `edhrec_combos`, and check `combos.inDeck`
+against the two-card combo rule.
 
 ## Output
 
@@ -161,7 +179,8 @@ Write the answer in this order:
    - the evidence: EDHREC inclusion and synergy % on the theme page, and the
      similar-deck share when the card appears in `missingStaples`. For a card
      neither source lists, say so, and rest the case on the plan.
-7. **Totals**: total cost and the Game Changer count after swaps against the target bracket.
+7. **Totals**: total cost, and the Game Changer and fast-mana counts after the
+   swaps against the target bracket, plus any combo or extra-turn issue.
 8. **Optional**: up to 3 bigger directional changes, or pricier upgrades past the budget, each labelled as such.
 
 ## Common mistakes

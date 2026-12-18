@@ -18,6 +18,8 @@ export interface DeckCard {
   usd?: number;
   /** Official Commander bracket "Game Changer". */
   gameChanger?: boolean;
+  /** Game Changer in the "Permanent Fast Mana" category (barred in bracket 3, max 3 in bracket 4). */
+  fastMana?: boolean;
   tutor?: boolean;
   extraTurns?: boolean;
   massLandDenial?: boolean;
@@ -51,6 +53,8 @@ export interface DeckStats {
   roles: Partial<Record<Role, { count: number; cards: string[] }>>;
   colorIdentity: string;
   gameChangers: string[];
+  /** Game Changers in the "Permanent Fast Mana" category. */
+  fastManaGameChangers: string[];
   tutors: string[];
   extraTurns: string[];
   massLandDenial: string[];
@@ -83,6 +87,7 @@ export function computeStats(deck: Deck): DeckStats {
   let usd = 0;
   let anyPrice = false;
   const gameChangers: string[] = [];
+  const fastMana: string[] = [];
   const tutors: string[] = [];
   const extraTurns: string[] = [];
   const mld: string[] = [];
@@ -111,6 +116,7 @@ export function computeStats(deck: Deck): DeckStats {
       anyPrice = true;
     }
     if (c.gameChanger) gameChangers.push(c.name);
+    if (c.fastMana) fastMana.push(c.name);
     if (c.tutor) tutors.push(c.name);
     if (c.extraTurns) extraTurns.push(c.name);
     if (c.massLandDenial) mld.push(c.name);
@@ -128,6 +134,7 @@ export function computeStats(deck: Deck): DeckStats {
     roles: Object.fromEntries(ROLES.filter((r) => roles[r]).map((r) => [r, roles[r]])),
     colorIdentity: sortColors(ci),
     gameChangers,
+    fastManaGameChangers: fastMana,
     tutors,
     extraTurns,
     massLandDenial: mld,
@@ -168,6 +175,7 @@ export function presentDeck(deck: Deck, opts: { includeText: boolean }) {
       ...(opts.includeText && c.text ? { text: c.text } : {}),
       ...(c.usd !== undefined ? { usd: c.usd } : {}),
       ...(c.gameChanger ? { gameChanger: true } : {}),
+      ...(c.fastMana ? { fastMana: true } : {}),
     };
     const cat = c.isCommander ? "Commander" : c.category;
     (byCategory[cat] ??= []).push(row);

@@ -60,7 +60,9 @@ const bracketField = z
   .min(1)
   .max(5)
   .optional()
-  .describe("Commander bracket 1-5 (1 exhibition, 2 core, 3 upgraded, 4 optimized, 5 cEDH).");
+  .describe(
+    "EDHREC bracket filter. EDHREC still uses the pre-December-2026 scheme: 1 exhibition, 2 core, 3 upgraded, 4 optimized, 5 cEDH.",
+  );
 const themeField = z
   .string()
   .optional()
@@ -152,7 +154,13 @@ export function createServer(): McpServer {
         commander: z.string().optional().describe("Commander name (resolved to the exact card name automatically)."),
         card: z.string().optional().describe("Only decks that include this card."),
         name: z.string().optional().describe("Deck name contains this text."),
-        bracket: bracketField,
+        bracket: z
+          .number()
+          .int()
+          .min(1)
+          .max(5)
+          .optional()
+          .describe("Bracket the deck's owner tagged it with (1-5). Tags set before December 2026 follow the old scheme."),
         order: z.enum(["views", "updated", "created"]).default("views"),
         page: z.number().int().min(1).default(1).describe("Archidekt page (60 decks each)."),
         limit: z.number().int().min(1).max(60).default(20).describe("Max decks returned from this page; `truncated` says if more were on it."),
