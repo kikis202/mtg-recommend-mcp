@@ -61,7 +61,7 @@ export function compactCard(c: RawCard): CompactCard {
     cmc: c.cmc,
     type: c.type_line ?? faces.map((f) => f.type_line).join(" // "),
     text: faces.length > 1 ? faces.map((f) => `${f.name}: ${faceLine(f)}`).join("\n//\n") : faceLine(faces[0]),
-    ci: sortColors(c.color_identity),
+    ci: sortColors(c.color_identity) || "C",
     usd: price(c.prices?.usd) ?? price(c.prices?.usd_foil),
     eur: price(c.prices?.eur),
     edhrecRank: c.edhrec_rank,
@@ -88,7 +88,8 @@ export async function scryfallSearch(
   opts: { order?: ScryfallOrder; dir?: "auto" | "asc" | "desc"; page?: number; limit?: number } = {},
 ): Promise<ScryfallSearchResult> {
   const q = new URLSearchParams({
-    q: query,
+    // show each card's cheapest USD printing, so prices suit budget advice
+    q: /\bprefer:/i.test(query) ? query : `${query} prefer:usd-low`,
     order: opts.order ?? "edhrec",
     dir: opts.dir ?? "auto",
     unique: "cards",
@@ -125,6 +126,27 @@ export async function scryfallCollection(names: string[]): Promise<{ found: RawC
     notFound.push(...res.not_found.map((n) => n.name ?? "?"));
   }
   return { found, notFound };
+}
+
+/**
+ * USD price of each card's cheapest printing (the collection endpoint returns an
+ * arbitrary printing, sometimes a promo with no USD price). Keyed by lowercased
+ * full name and by lowercased front-face name.
+ */
+export async function cheapestUsd(names: string[]): Promise<Map<string, number>> {
+  const out = new Map<string, number>();
+  const unique = [...new Set(names.map((n) => n.replace(/"/g, "").trim()).filter(Boolean))];
+  const CHUNK = 20; // keeps the query well under Scryfall's length limit
+  for (let i = 0; i < unique.length; i += CHUNK) {
+    const chunk = unique.slice(i, i + CHUNK);
+    const res = await scryfallSearch(`(${chunk.map((n) => `!"${n}"`).join(" or ")})`, { order: "name", limit: 175 });
+    for (const c of res.cards) {
+      if (c.usd === undefined) continue;
+      out.set(c.name.toLowerCase(), c.usd);
+      out.set(c.name.split(" // ")[0].toLowerCase(), c.usd);
+    }
+  }
+  return out;
 }
 
 /** Resolve a loose card name (typos, partial) to Scryfall's canonical card. */
@@ -213,7 +235,7 @@ export async function deckFromText(
       cmc: cc.cmc,
       manaCost: cc.cost ?? "",
       typeLine: cc.type,
-      ci: cc.ci,
+      ci: sortColors(c.color_identity),
       text: cc.text,
       usd: cc.usd,
       gameChanger: cc.gameChanger,

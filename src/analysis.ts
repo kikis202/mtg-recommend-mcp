@@ -75,10 +75,16 @@ export async function findSimilarDecks(deck: Deck, opts: SimilarDecksOptions) {
     })
     .sort((a, b) => b.score - a.score);
 
+  // Near-identical lists (copies of this deck, the same precon) would only echo
+  // the deck back, so they're reported but kept out of the aggregates.
+  const NEAR_COPY = 0.85;
+  const copies = compared.filter((x) => x.score >= NEAR_COPY);
+  const others = compared.filter((x) => x.score < NEAR_COPY);
+
   // Aggregate: cards that similar decks agree on but this deck lacks, weighted
   // toward the most similar decks; and this deck's cards nobody else runs.
   const freq = new Map<string, { name: string; decks: number; weight: number; type: string }>();
-  for (const x of compared) {
+  for (const x of others) {
     for (const c of x.deck.cards) {
       if (c.isCommander || isBasicLand(c.name)) continue;
       const k = cardKey(c.name);
@@ -89,8 +95,8 @@ export async function findSimilarDecks(deck: Deck, opts: SimilarDecksOptions) {
       freq.set(k, e);
     }
   }
-  const n = compared.length;
-  const totalWeight = compared.reduce((s, x) => s + x.score, 0) || 1;
+  const n = others.length;
+  const totalWeight = others.reduce((s, x) => s + x.score, 0) || 1;
   const missing = [...freq.values()]
     .filter((e) => n && e.decks / n >= opts.minShare)
     .sort((a, b) => b.weight - a.weight)
@@ -105,7 +111,7 @@ export async function findSimilarDecks(deck: Deck, opts: SimilarDecksOptions) {
   const uniqueToYou = deck.cards
     .filter((c) => !c.isCommander && !isBasicLand(c.name))
     .map((c) => ({ name: c.name, k: cardKey(c.name) }))
-    .map(({ name, k }) => ({ name, inDecks: compared.filter((x) => x.theirs.has(k)).length }))
+    .map(({ name, k }) => ({ name, inDecks: others.filter((x) => x.theirs.has(k)).length }))
     .filter((e) => n && e.inDecks / n <= 0.1)
     .sort((a, b) => a.inDecks - b.inDecks)
     .map((e) => ({ name: e.name, inDecksPct: Math.round((e.inDecks / n) * 100) }));
@@ -116,9 +122,13 @@ export async function findSimilarDecks(deck: Deck, opts: SimilarDecksOptions) {
     bracketFilter: opts.bracket ?? "any",
     searchedTotal: byViews.total,
     compared: n,
+    ...(copies.length
+      ? { nearCopiesExcluded: copies.map((x) => ({ name: x.summary.name, url: x.summary.url, similarityPct: Math.round(x.score * 100) })) }
+      : {}),
+    medianSimilarityPct: n ? Math.round(others[Math.floor(n / 2)].score * 100) : 0,
     note:
-      "similarity = Jaccard overlap of non-basic, non-commander cards. missingStaples = cards in at least minShare of compared decks that this deck lacks, ranked by weightedPct (agreement weighted toward the most similar decks). uniqueToYou = this deck's cards that at most 10% of compared decks run: pet cards or cut candidates.",
-    similarDecks: compared.slice(0, opts.limit).map((x) => ({
+      "similarity = Jaccard overlap of non-basic, non-commander cards. missingStaples = cards in at least minShare of compared decks that this deck lacks, ranked by weightedPct (agreement weighted toward the most similar decks). uniqueToYou = this deck's cards that at most 10% of compared decks run: pet cards or cut candidates. Weigh both lightly when medianSimilarityPct is low (under ~20%): the other decks then play a different style.",
+    similarDecks: others.slice(0, opts.limit).map((x) => ({
       name: x.summary.name,
       url: x.summary.url,
       owner: x.summary.owner,

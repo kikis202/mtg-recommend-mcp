@@ -1,7 +1,7 @@
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { z } from "zod";
 import { getArchidektDeck, looksLikeFullDeck, searchArchidektDecks } from "./archidekt.js";
-import { compactCard, deckFromText, scryfallCollection, scryfallNamed, scryfallSearch } from "./scryfall.js";
+import { cheapestUsd, compactCard, deckFromText, scryfallCollection, scryfallNamed, scryfallSearch } from "./scryfall.js";
 import { getEdhrecAverageDeck, getEdhrecCombos, getEdhrecCommander } from "./edhrec.js";
 import { compareDeckToEdhrec, findSimilarDecks } from "./analysis.js";
 import { Deck, presentDeck } from "./deck.js";
@@ -194,7 +194,7 @@ export function createServer(): McpServer {
     {
       title: "Scryfall search",
       description:
-        'Search cards with full Scryfall syntax (https://scryfall.com/docs/syntax), e.g. \'id<=bg o:"proliferate" f:commander\', \'otag:ramp id<=g usd<2\', \'t:creature o:"+1/+1 counter" id<=wubg\'. Defaults to EDHREC popularity order, one result per oracle card. Returns oracle text, prices, EDHREC rank and Game Changer flag.',
+        'Search cards with full Scryfall syntax (https://scryfall.com/docs/syntax), e.g. \'id<=bg o:"proliferate" f:commander\', \'otag:ramp id<=g usd<2\', \'t:creature o:"+1/+1 counter" id<=wubg\'. Defaults to EDHREC popularity order, one result per oracle card, priced at its cheapest printing. Returns oracle text, prices, color identity (\"C\" = colorless), EDHREC rank and Game Changer flag.',
       inputSchema: {
         query: z.string().min(1),
         order: z.enum(["edhrec", "name", "cmc", "usd", "released", "rarity"]).default("edhrec"),
@@ -212,7 +212,7 @@ export function createServer(): McpServer {
     {
       title: "Scryfall card lookup",
       description:
-        "Look up cards by exact name (front-face names of double-faced cards work): oracle text, type, cost, color identity, Commander legality, USD/EUR price, EDHREC rank, Game Changer flag. Use to verify upgrade candidates before suggesting them.",
+        "Look up cards by exact name, with a fuzzy fallback for typos (front-face names of double-faced cards work): oracle text, type, cost, color identity (\"C\" = colorless), Commander legality, USD price of the cheapest printing, EDHREC rank, Game Changer flag. Use it to verify upgrade candidates before suggesting them.",
       inputSchema: {
         names: z.array(z.string().min(1)).min(1).max(150),
       },
@@ -231,10 +231,10 @@ export function createServer(): McpServer {
             }
           }),
         );
-        return {
-          cards: [...found.map(compactCard), ...fuzzy.flatMap((f) => (f.card ? [{ ...f.card, matchedFrom: f.query }] : []))],
-          notFound: fuzzy.filter((f) => !f.card).map((f) => f.query),
-        };
+        const cards = [...found.map(compactCard), ...fuzzy.flatMap((f) => (f.card ? [{ ...f.card, matchedFrom: f.query }] : []))];
+        const prices = await cheapestUsd(cards.map((c) => c.name)).catch(() => new Map<string, number>());
+        for (const c of cards) c.usd = prices.get(c.name.toLowerCase()) ?? c.usd;
+        return { cards, notFound: fuzzy.filter((f) => !f.card).map((f) => f.query) };
       }),
   );
 
