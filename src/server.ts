@@ -3,7 +3,7 @@ import { z } from "zod";
 import { getArchidektDeck, looksLikeFullDeck, searchArchidektDecks } from "./archidekt.js";
 import { cheapestUsd, compactCard, deckFromText, scryfallCollection, scryfallNamed, scryfallSearch } from "./scryfall.js";
 import { getEdhrecAverageDeck, getEdhrecCombos, getEdhrecCommander } from "./edhrec.js";
-import { compareDeckToEdhrec, findSimilarDecks } from "./analysis.js";
+import { combosInDeck, compareDeckToEdhrec, findSimilarDecks } from "./analysis.js";
 import { Deck, presentDeck } from "./deck.js";
 
 type ToolResult = { content: { type: "text"; text: string }[]; isError?: boolean };
@@ -118,7 +118,12 @@ export function createServer(): McpServer {
       run(async () => {
         const resolved = commanders ? await resolveNames(commanders) : undefined;
         const { deck, notFound } = await deckFromText(decklist, { commanders: resolved, name });
-        return { ...presentDeck(deck, { includeText: include_text }), ...(notFound.length ? { unrecognizedLines: notFound } : {}) };
+        return {
+          ...(notFound.length
+            ? { warning: `${notFound.length} line(s) matched no card and are missing from the deck and its stats: ${notFound.join(", ")}` }
+            : {}),
+          ...presentDeck(deck, { includeText: include_text }),
+        };
       }),
   );
 
@@ -300,7 +305,7 @@ export function createServer(): McpServer {
     {
       title: "Compare deck to EDHREC",
       description:
-        "Diff a deck against its commander's EDHREC page: popular cards the deck doesn't run (ranked by inclusion, then synergy), the deck's cards that few EDHREC decks play, cards not on EDHREC's lists, and type counts against EDHREC's averages. Narrow by bracket, theme and budget so the comparison matches the deck's plan.",
+        "Diff a deck against its commander's EDHREC page: popular cards the deck doesn't run (ranked by inclusion, then synergy), the deck's cards that few EDHREC decks play, cards not on EDHREC's lists, type counts against EDHREC's averages, and the commander's popular EDHREC combos the deck already contains or is one card away from (check these against the target bracket). Narrow by bracket, theme and budget so the comparison matches the deck's plan.",
       inputSchema: {
         deck: deckRefField,
         decklist: decklistField,
@@ -314,15 +319,22 @@ export function createServer(): McpServer {
     },
     async (a) =>
       run(async () => {
-        const { deck } = await loadDeck(a);
+        const { deck, notFound } = await loadDeck(a);
         const commanders = a.commanders?.length ? await resolveNames(a.commanders) : deck.commanders;
         if (!commanders.length) throw new Error("No commander found on the deck; pass `commanders`.");
-        const page = await getEdhrecCommander(
-          commanders,
-          { bracket: a.bracket as 1 | 2 | 3 | 4 | 5 | undefined, theme: a.theme, budget: a.budget },
-          100,
-        );
-        return compareDeckToEdhrec(deck, page, { limit: a.limit });
+        const [page, combos] = await Promise.all([
+          getEdhrecCommander(
+            commanders,
+            { bracket: a.bracket as 1 | 2 | 3 | 4 | 5 | undefined, theme: a.theme, budget: a.budget },
+            100,
+          ),
+          getEdhrecCombos(commanders, 100).catch(() => undefined),
+        ]);
+        return {
+          ...(notFound?.length ? { warning: `Unrecognized decklist lines left out of the comparison: ${notFound.join(", ")}` } : {}),
+          ...compareDeckToEdhrec(deck, page, { limit: a.limit }),
+          ...(combos ? { combos: combosInDeck(deck, combos.combos) } : {}),
+        };
       }),
   );
 

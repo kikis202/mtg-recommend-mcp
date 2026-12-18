@@ -27,6 +27,8 @@ and `scryfall_cards`.
   Moxfield links can't be read. Ask the player for a text export.
 - Check that the returned name and commander match what the player described.
   If they don't, re-fetch with the bare numeric id before going further.
+- If the result has a `warning` about unrecognized lines, tell the player which
+  cards were left out, and correct any counts those cards affect.
 - Constraints: **budget** (total or per card), **target bracket** (keep it the
   same unless they ask to go up), **goal** (consistency, speed, interaction,
   more fun) and **cards they won't cut**. If any of these is missing, assume
@@ -78,9 +80,11 @@ lists and correct obvious misfiles. Compare against these benchmarks:
 
 Use `compare_deck_to_edhrec` with the matching `theme` (plus `bracket` and
 `budget`) for type counts against similar decks. Treat the all-commander
-averages as noise when the deck runs a narrower theme. Pick out the **2–4 real
-problems**: the things that keep the plan from coming together. Don't list
-every deviation.
+averages as noise when the deck runs a narrower theme. The same call's
+`combos.inDeck` lists infinite combos the deck **already** contains. Check them
+against the target bracket: a deck often breaks its own bracket before any
+upgrade. Pick out the **2–4 real problems**: the things that keep the plan
+from coming together. Don't list every deviation.
 
 ### 5. Gather candidates from three sources
 
@@ -111,6 +115,8 @@ every deviation.
   slot between roles, it must be fixing a diagnosed imbalance, and the
   explanation says so.
 - Default to 8–12 swaps unless the player asked for a different number.
+- A per-card budget ("under $5 a card") caps each add. Cards over the cap go
+  to Optional.
 - With a total budget, keep the main swaps inside it. Put leftover money into
   the Optional section as higher-impact picks, not filler swaps.
 
@@ -129,6 +135,9 @@ rules, follow those):
 | 1–2 (exhibition, core) | 0 | no | no | no |
 | 3 (upgraded) | up to 3 | no | no | none that win early |
 | 4–5 (optimized, cEDH) | any | yes | yes | yes |
+
+The rules name only two-card combos. Casual bracket 1–2 tables usually dislike
+any infinite, so flag combos of three or more cards too, and let the player decide.
 
 Count the Game Changers after your swaps (`gameChanger` flags plus
 `stats.gameChangers`). Check any combo you add with `edhrec_combos`.
@@ -150,7 +159,8 @@ Write the answer in this order:
    - what the add does, grounded in its oracle text;
    - at least one concrete interaction with the commander or a named card in the list;
    - the evidence: EDHREC inclusion and synergy % on the theme page, and the
-     similar-deck share when the card appears in `missingStaples`.
+     similar-deck share when the card appears in `missingStaples`. For a card
+     neither source lists, say so, and rest the case on the plan.
 7. **Totals**: total cost and the Game Changer count after swaps against the target bracket.
 8. **Optional**: up to 3 bigger directional changes, or pricier upgrades past the budget, each labelled as such.
 

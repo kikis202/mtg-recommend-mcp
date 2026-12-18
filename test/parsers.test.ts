@@ -20,7 +20,7 @@ import {
   themeSlug,
 } from "../src/edhrec.js";
 import { compactCard, parseDecklistText, RawCard } from "../src/scryfall.js";
-import { compareDeckToEdhrec, jaccard } from "../src/analysis.js";
+import { combosInDeck, compareDeckToEdhrec, jaccard } from "../src/analysis.js";
 
 const fx = (name: string) => JSON.parse(readFileSync(new URL(`./fixtures/${name}`, import.meta.url), "utf8"));
 
@@ -194,6 +194,18 @@ describe("analysis", () => {
   it("computes jaccard overlap", () => {
     expect(jaccard(new Set(["a", "b", "c"]), new Set(["b", "c", "d"]))).toEqual({ score: 0.5, shared: 2 });
     expect(jaccard(new Set(), new Set())).toEqual({ score: 0, shared: 0 });
+  });
+
+  it("finds combos the deck has or is one card from", () => {
+    const deck: Deck = normalizeArchidektDeck(fx("archidekt-deck.json") as RawDeck);
+    const names = deck.cards.map((c) => c.name);
+    const res = combosInDeck(deck, [
+      { cards: [names[1], names[2]], results: ["Infinite"] },
+      { cards: [names[1], "Not In Deck"], results: ["Win"] },
+      { cards: ["A", "B"], results: ["Nope"] },
+    ]);
+    expect(res.inDeck).toHaveLength(1);
+    expect(res.oneCardAway).toEqual([{ cards: [names[1], "Not In Deck"], results: ["Win"], missing: "Not In Deck" }]);
   });
 
   it("diffs a deck against an edhrec page", () => {

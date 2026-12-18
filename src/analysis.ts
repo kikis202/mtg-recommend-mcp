@@ -195,3 +195,23 @@ export function compareDeckToEdhrec(deck: Deck, page: EdhrecCommander, opts: { l
     notOnEdhrecLists: notListed,
   };
 }
+
+/** Which of a commander's known combos this deck already has, or is one card short of. */
+export function combosInDeck(
+  deck: Deck,
+  combos: { cards: string[]; results: string[]; decks?: number; bracketVote?: string }[],
+) {
+  const mine = new Set(deck.cards.map((c) => cardKey(c.name)));
+  const complete: typeof combos = [];
+  const oneAway: (typeof combos[number] & { missing: string })[] = [];
+  for (const c of combos) {
+    const missing = c.cards.filter((n) => !mine.has(cardKey(n)));
+    if (missing.length === 0) complete.push(c);
+    else if (missing.length === 1 && c.cards.length > 1) oneAway.push({ ...c, missing: missing[0] });
+  }
+  return {
+    note: "From the commander's 100 most played EDHREC combos. bracketVote is EDHREC voters' bracket for the combo.",
+    inDeck: complete,
+    oneCardAway: oneAway.slice(0, 15),
+  };
+}

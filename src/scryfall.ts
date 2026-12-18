@@ -113,7 +113,8 @@ export async function scryfallSearch(
 
 /** Look up many cards by exact name in batches of 75. Front-face names of DFCs work. */
 export async function scryfallCollection(names: string[]): Promise<{ found: RawCard[]; notFound: string[] }> {
-  const unique = [...new Set(names.map((n) => n.trim()).filter(Boolean))];
+  // The collection endpoint rejects full "Front // Back" names but accepts the front face.
+  const unique = [...new Set(names.map((n) => n.split(" // ")[0].trim()).filter(Boolean))];
   const found: RawCard[] = [];
   const notFound: string[] = [];
   for (let i = 0; i < unique.length; i += COLLECTION_BATCH) {
@@ -220,7 +221,7 @@ export async function deckFromText(
   const commanderSet = new Set((opts.commanders ?? []).map((n) => n.toLowerCase()));
   const cards: DeckCard[] = [];
   for (const l of lines) {
-    const c = byName.get(l.name.toLowerCase());
+    const c = byName.get(l.name.toLowerCase()) ?? byName.get(l.name.split(" // ")[0].toLowerCase());
     if (!c) continue;
     const cc = compactCard(c);
     const isCommander =
