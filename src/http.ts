@@ -128,7 +128,7 @@ async function doFetch<T>(url: string, method: string, body: unknown): Promise<T
       await res.body?.cancel();
       const retryAfter = Number(res.headers.get("retry-after"));
       const pause = Math.max(RATE_LIMIT_PAUSE_MS, Number.isFinite(retryAfter) ? retryAfter * 1000 : 0);
-      nextSlot.set(host, Date.now() + pause);
+      nextSlot.set(host, Math.max(nextSlot.get(host) ?? 0, Date.now() + pause));
       throw new HttpError(429, url, `${host} is rate-limiting requests; try again in ${Math.round(pause / 1000)}s.`);
     }
     if (res.status >= 500) {

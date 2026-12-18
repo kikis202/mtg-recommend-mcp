@@ -17,19 +17,23 @@ describe("decklist parser: export formats", () => {
 1x Doubling Season (rav) 155 *F* [Proliferate]
 1x Cyclonic Rift (rtr) 35 [Maybeboard{noDeck}{noPrice}]
 1x Swords to Plowshares (sta) 10 [Sideboard{noDeck}] ^Have,#37d67a^
-1x Sol Ring (c21) 263 [Ramp,Artifact]`);
+1x Sol Ring (c21) 263 [Ramp,Artifact]
+1x Arcane Signet (cmr) 297 [Ramp{noDeck}]
+1x Smothering Tithe (cmr) 104 [Commander Staples]`);
     expect(lines).toEqual([
       { qty: 1, name: "Atraxa, Praetors' Voice", section: "commander" },
       { qty: 1, name: "Doubling Season", section: undefined },
       { qty: 1, name: "Cyclonic Rift", section: "maybeboard" },
       { qty: 1, name: "Swords to Plowshares", section: "sideboard" },
       { qty: 1, name: "Sol Ring", section: undefined },
+      { qty: 1, name: "Arcane Signet", section: "maybeboard" },
+      { qty: 1, name: "Smothering Tithe", section: undefined },
     ]);
   });
 
   it("handles TappedOut commanders, type headers and star collector numbers", () => {
     const lines = parseDecklistText(`Creatures (2)
-1x Wilhelt, the Rotcleaver *CMDR*
+1x Wilhelt, the Rotcleaver *CMDR* *F*
 1 Gravecrawler (DKA) 64★
 Lands (1)
 1 Swamp`);

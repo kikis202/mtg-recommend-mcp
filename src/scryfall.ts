@@ -141,9 +141,22 @@ export async function scryfallCollection(names: string[]): Promise<{ found: RawC
 export async function cheapestUsd(names: string[]): Promise<Map<string, number>> {
   const out = new Map<string, number>();
   const unique = [...new Set(names.map((n) => n.replace(/"/g, "").trim()).filter(Boolean))];
-  const CHUNK = 40; // ~1000-char queries; few requests at Scryfall's 2/s limit
-  for (let i = 0; i < unique.length; i += CHUNK) {
-    const chunk = unique.slice(i, i + CHUNK);
+  // Pack names into queries of at most ~900 characters (Scryfall caps query length).
+  const chunks: string[][] = [];
+  let current: string[] = [];
+  let length = 0;
+  for (const n of unique) {
+    const piece = n.length + 7; // !"..." plus " or "
+    if (current.length && length + piece > 900) {
+      chunks.push(current);
+      current = [];
+      length = 0;
+    }
+    current.push(n);
+    length += piece;
+  }
+  if (current.length) chunks.push(current);
+  for (const chunk of chunks) {
     const res = await scryfallSearch(`(${chunk.map((n) => `!"${n}"`).join(" or ")})`, { order: "name", limit: 175 }).catch(
       () => undefined, // prices are a nice-to-have: keep the default printing's price
     );
@@ -213,12 +226,13 @@ export function parseDecklistText(text: string): ParsedLine[] {
     if (cat) {
       rest = rest.slice(0, cat.index);
       const primary = cat[1].split(",")[0].replace(/\{[^}]*\}/g, "").trim().toLowerCase();
-      if (/^commander/.test(primary)) lineSection = "commander";
-      else if (EXCLUDED_SECTIONS.test(primary) || /\{nodeck\}/i.test(cat[1])) lineSection = primary || "maybeboard";
+      if (primary === "commander") lineSection = "commander";
+      else if (EXCLUDED_SECTIONS.test(primary)) lineSection = primary;
+      else if (/\{nodeck\}/i.test(cat[1])) lineSection = "maybeboard"; // any category flagged out of the deck
     }
-    if (/\s\*CMDR\*\s*$/i.test(rest)) {
+    if (/\s\*CMDR\*/i.test(rest)) {
       lineSection = "commander";
-      rest = rest.replace(/\s\*CMDR\*\s*$/i, "");
+      rest = rest.replace(/\s\*CMDR\*/gi, "");
     }
     const name = rest
       .replace(/(\s+\*[A-Z]+\*)+\s*$/i, "") // *F* / *E* foil markers
@@ -254,7 +268,10 @@ export async function deckFromText(
       continue;
     }
     const cc = compactCard(c);
-    const isCommander = l.section === "commander" || l.section === "commanders" || commanderKeys.has(cardKey(c.name));
+    // an explicit `commanders` list replaces the list's own Commander section
+    const isCommander = commanderKeys.size
+      ? commanderKeys.has(cardKey(c.name))
+      : l.section === "commander" || l.section === "commanders";
     cards.push({
       name: c.name,
       qty: l.qty,
