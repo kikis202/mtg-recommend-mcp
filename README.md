@@ -28,6 +28,8 @@ Partner and background pairs take two names, in either order.
 Requires Node 20+.
 
 ```sh
+git clone https://github.com/kikis202/mtg-recommend-mcp.git
+cd mtg-recommend-mcp
 npm install
 npm run build
 ```
@@ -35,7 +37,7 @@ npm run build
 **Claude Code**
 
 ```sh
-claude mcp add mtg-recommend -- node /absolute/path/to/mtg-recomend/dist/index.js
+claude mcp add mtg-recommend -- node /absolute/path/to/mtg-recommend-mcp/dist/index.js
 ```
 
 To use the skill, copy or symlink `skills/edh-deck-upgrades` into `~/.claude/skills/`
@@ -46,7 +48,7 @@ To use the skill, copy or symlink `skills/edh-deck-upgrades` into `~/.claude/ski
 ```json
 {
   "mcpServers": {
-    "mtg-recommend": { "command": "node", "args": ["/absolute/path/to/mtg-recomend/dist/index.js"] }
+    "mtg-recommend": { "command": "node", "args": ["/absolute/path/to/mtg-recommend-mcp/dist/index.js"] }
   }
 }
 ```
